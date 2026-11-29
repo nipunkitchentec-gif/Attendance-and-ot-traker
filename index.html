@@ -526,6 +526,51 @@
     </div>
   </div>
 
+  <!-- Add Missed Day Modal -->
+  <div id="addMissedDayModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl space-y-4 animate-fade-in">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="text-lg font-extrabold text-slate-900">Add Missed Day</h3>
+          <p class="text-xs text-slate-500">Manually add a forgotten shift (UAE Time)</p>
+        </div>
+        <button id="closeAddMissedModalBtn" type="button" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 font-bold">✕</button>
+      </div>
+
+      <form id="addMissedDayForm" class="space-y-3">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="missedInDateInput" class="block text-xs font-bold text-slate-700 mb-1">IN Date</label>
+            <input id="missedInDateInput" type="date" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600" />
+          </div>
+          <div>
+            <label for="missedOutDateInput" class="block text-xs font-bold text-slate-700 mb-1">OUT Date</label>
+            <input id="missedOutDateInput" type="date" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="missedInTimeInput" class="block text-xs font-bold text-slate-700 mb-1">IN Time</label>
+            <input id="missedInTimeInput" type="time" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600" />
+          </div>
+          <div>
+            <label for="missedOutTimeInput" class="block text-xs font-bold text-slate-700 mb-1">OUT Time</label>
+            <input id="missedOutTimeInput" type="time" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600" />
+          </div>
+        </div>
+        <p id="addMissedError" class="text-xs font-semibold text-rose-600 min-h-[16px]"></p>
+        <div class="flex items-center gap-2 pt-1">
+          <button type="submit" class="flex-1 py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold active:scale-[0.99] transition">
+            Add Day &amp; Calculate OT
+          </button>
+          <button id="cancelAddMissedBtn" type="button" class="py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold active:scale-[0.99] transition">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="editRecordModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
     <div class="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl space-y-4 animate-fade-in">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -738,6 +783,12 @@
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
             </svg>
+          </button>
+        </div>
+
+        <div class="mb-3">
+          <button id="openAddMissedDayBtn" type="button" class="w-full py-2.5 px-3.5 rounded-2xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 text-xs font-extrabold flex items-center justify-center gap-1.5 transition active:scale-[0.99]">
+            <span>+ Add Missed Day</span>
           </button>
         </div>
 
@@ -2058,8 +2109,6 @@
         return new Intl.DateTimeFormat('en-US', { timeZone: TIMEZONE, month: 'long', year: 'numeric' }).format(new Date(Date.UTC(y, m - 1, 15, 12, 0, 0)));
       }
 
-      // Calculates regular OT (after 6:00 PM on shift start day up to midnight)
-      // and Sunday Double OT (any minutes falling on Sunday / after Saturday 00:00).
       function calculateOtBreakdown(inTimestamp, outTimestamp) {
         if (!inTimestamp || !outTimestamp || outTimestamp <= inTimestamp) {
           return { regularOtMinutes: 0, doubleOtMinutes: 0, totalOtMinutes: 0 };
@@ -2069,7 +2118,6 @@
         const nextDayStr = getNextDateStr(inParts.dateStr);
         const nextMidnightTs = getMidnightTimestampForDate(nextDayStr);
 
-        // Portion before next midnight (same shift day)
         const sameDayEndTs = Math.min(outTimestamp, nextMidnightTs);
         let regularOtMinutes = 0;
         let sameDaySundayDoubleOt = 0;
@@ -2087,7 +2135,6 @@
           }
         }
 
-        // Portion after midnight (next calendar day)
         let nextDayRegularOt = 0;
         let nextDayDoubleOt = 0;
 
@@ -2095,10 +2142,8 @@
           const nextDayParts = getUaeParts(new Date(nextMidnightTs + 1000));
           const nextDayMins = Math.floor((outTimestamp - nextMidnightTs) / 60000);
           if (nextDayParts.isSunday) {
-            // Saturday -> Sunday after 00:00 counts as Sunday Double OT
             nextDayDoubleOt = nextDayMins;
           } else {
-            // Normal weekday crossing midnight (e.g. Mon -> Tue after 00:00)
             nextDayRegularOt = nextDayMins;
           }
         }
@@ -2229,7 +2274,6 @@
 
         checkEightAmShiftReminder(uaeNow);
 
-        // Show WEEKLY OFF banner only on Sunday when not currently on a shift
         if (uaeNow.isSunday && !appState.activeSession) {
           document.getElementById('weeklyOffView').classList.remove('hidden');
           document.getElementById('workDayView').classList.add('hidden');
@@ -2421,6 +2465,80 @@
           </a>
         `;
       }
+
+      function openAddMissedDayModal() {
+        const [y, m] = selectedMonthStr.split('-').map(Number);
+        const uaeNow = getUaeParts(new Date());
+        const defaultDate = (selectedMonthStr === uaeNow.monthStr)
+          ? uaeNow.dateStr
+          : `${y}-${String(m).padStart(2, '0')}-01`;
+
+        document.getElementById('missedInDateInput').value = defaultDate;
+        document.getElementById('missedOutDateInput').value = defaultDate;
+        document.getElementById('missedInTimeInput').value = '08:00';
+        document.getElementById('missedOutTimeInput').value = '18:00';
+        document.getElementById('addMissedError').textContent = '';
+        document.getElementById('addMissedDayModal').classList.remove('hidden');
+      }
+
+      function closeAddMissedDayModal() {
+        document.getElementById('addMissedDayModal').classList.add('hidden');
+        document.getElementById('addMissedError').textContent = '';
+      }
+
+      document.getElementById('openAddMissedDayBtn').addEventListener('click', openAddMissedDayModal);
+      document.getElementById('closeAddMissedModalBtn').addEventListener('click', closeAddMissedDayModal);
+      document.getElementById('cancelAddMissedBtn').addEventListener('click', closeAddMissedDayModal);
+      document.getElementById('addMissedDayModal').addEventListener('click', (e) => {
+        if (e.target.id === 'addMissedDayModal') closeAddMissedDayModal();
+      });
+
+      document.getElementById('missedInDateInput').addEventListener('change', (e) => {
+        const outDateEl = document.getElementById('missedOutDateInput');
+        if (outDateEl && (!outDateEl.value || outDateEl.value < e.target.value)) {
+          outDateEl.value = e.target.value;
+        }
+      });
+
+      document.getElementById('addMissedDayForm').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const inDate = document.getElementById('missedInDateInput').value;
+        const outDate = document.getElementById('missedOutDateInput').value || inDate;
+        const inTime = document.getElementById('missedInTimeInput').value;
+        const outTime = document.getElementById('missedOutTimeInput').value;
+        const errEl = document.getElementById('addMissedError');
+
+        const inTimestamp = Date.parse(`${inDate}T${inTime}:00+04:00`);
+        const outTimestamp = Date.parse(`${outDate}T${outTime}:00+04:00`);
+
+        if (!Number.isFinite(inTimestamp) || !Number.isFinite(outTimestamp) || outTimestamp <= inTimestamp) {
+          errEl.textContent = 'OUT date/time must be later than IN date/time.';
+          return;
+        }
+
+        const newId = `${inDate}_${inTimestamp}`;
+        if (appState.records.some(item => String(item.id) === newId)) {
+          errEl.textContent = 'A record already exists for this exact IN date and time.';
+          return;
+        }
+
+        const breakdown = calculateOtBreakdown(inTimestamp, outTimestamp);
+        appState.records.unshift({
+          id: newId,
+          dateStr: inDate,
+          outDateStr: outDate,
+          inTimestamp,
+          outTimestamp,
+          otMinutes: breakdown.regularOtMinutes,
+          doubleOtMinutes: breakdown.doubleOtMinutes
+        });
+
+        selectedMonthStr = inDate.slice(0, 7);
+        saveData();
+        closeAddMissedDayModal();
+        renderUI();
+        showToast(`Missed day added (${formatShortDate(inDate)})!`);
+      });
 
       function openEditRecordModal(record) {
         const outDateStr = record.outDateStr || getUaeParts(new Date(record.outTimestamp)).dateStr;
