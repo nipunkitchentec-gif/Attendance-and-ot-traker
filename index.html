@@ -835,12 +835,37 @@
         </div>
       </div>
 
+      <!-- EXPORT ATTENDANCE REPORT WITH OPTION 1 & OPTION 2 -->
       <div class="space-y-2.5 pt-2 border-t border-slate-100">
-        <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Export Monthly Report</p>
-        <button id="exportPdfBtn" class="w-full py-3.5 px-4 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition">
+        <div class="flex items-center justify-between">
+          <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Attendance Report</p>
+          <span class="text-[10px] font-bold text-slate-500">Clean Report</span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-2 bg-slate-50 p-2.5 rounded-2xl border border-slate-200/80">
+          <label class="flex items-start gap-2.5 p-2 rounded-xl bg-white border border-slate-200 cursor-pointer">
+            <input type="radio" name="reportOption" value="opt1" checked class="mt-0.5 accent-blue-600" />
+            <div class="text-xs">
+              <p class="font-extrabold text-slate-900">Option 1: Date &amp; Times Only</p>
+              <p class="text-[11px] text-slate-500">Clean log with Date, IN Time &amp; OUT Time only</p>
+            </div>
+          </label>
+          <label class="flex items-start gap-2.5 p-2 rounded-xl bg-white border border-slate-200 cursor-pointer">
+            <input type="radio" name="reportOption" value="opt2" class="mt-0.5 accent-blue-600" />
+            <div class="text-xs">
+              <p class="font-extrabold text-slate-900">Option 2: Current Full OT Format</p>
+              <p class="text-[11px] text-slate-500">IN Date, IN Time, OUT Time, Regular OT &amp; 2x Sun OT</p>
+            </div>
+          </label>
+        </div>
+
+        <button id="exportJpegBtn" type="button" class="w-full py-3.5 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition">
+          Download JPEG Report
+        </button>
+        <button id="exportPdfBtn" type="button" class="w-full py-3 px-4 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition">
           Download PDF Report
         </button>
-        <button id="exportCsvBtn" class="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition">
+        <button id="exportCsvBtn" type="button" class="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition">
           Download CSV (Excel)
         </button>
       </div>
@@ -2042,6 +2067,11 @@
       let lastActionBackup = null;
       let undoTimer = null;
 
+      function getSelectedReportOption() {
+        const checked = document.querySelector('input[name="reportOption"]:checked');
+        return checked ? checked.value : 'opt1';
+      }
+
       function getUaeParts(dateObj = new Date()) {
         const formatter = new Intl.DateTimeFormat('en-CA', {
           timeZone: TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -2637,6 +2667,142 @@
         return appState.records.filter(r => r.dateStr.startsWith(selectedMonthStr)).sort((a, b) => a.inTimestamp - a.inTimestamp);
       }
 
+      function buildReportData(records, optionMode) {
+        const isOption1 = optionMode === 'opt1';
+        const totalMins = records.reduce((sum, r) => sum + (r.otMinutes || 0), 0);
+        const totalDoubleMins = records.reduce((sum, r) => sum + (r.doubleOtMinutes || 0), 0);
+
+        if (isOption1) {
+          const headers = ['Date', 'IN Time', 'OUT Time'];
+          const rows = records.map(r => {
+            const outDateStr = r.outDateStr || getUaeParts(new Date(r.outTimestamp)).dateStr;
+            const outDisplay = outDateStr !== r.dateStr
+              ? `${outDateStr} ${formatUaeTime(r.outTimestamp)}`
+              : formatUaeTime(r.outTimestamp);
+            return [r.dateStr, formatUaeTime(r.inTimestamp), outDisplay];
+          });
+          return { headers, rows, foot: null, isOption1: true };
+        }
+
+        const headers = ['IN Date', 'IN Time', 'OUT Time', 'Regular OT', '2x Sun OT'];
+        const rows = records.map(r => {
+          const outDateStr = r.outDateStr || getUaeParts(new Date(r.outTimestamp)).dateStr;
+          const outDisplay = outDateStr !== r.dateStr
+            ? `${outDateStr} ${formatUaeTime(r.outTimestamp)}`
+            : formatUaeTime(r.outTimestamp);
+          return [
+            r.dateStr,
+            formatUaeTime(r.inTimestamp),
+            outDisplay,
+            formatHoursMinutes(r.otMinutes || 0),
+            formatHoursMinutes(r.doubleOtMinutes || 0)
+          ];
+        });
+        const foot = ['MONTHLY TOTAL', '', '', formatHoursMinutes(totalMins), formatHoursMinutes(totalDoubleMins)];
+        return { headers, rows, foot, isOption1: false };
+      }
+
+      function exportJpegReport() {
+        const records = getSelectedMonthRecordsAsc();
+        if (records.length === 0) {
+          showToast('No records in this month to export.');
+          return;
+        }
+
+        const optionMode = getSelectedReportOption();
+        const { headers, rows, foot, isOption1 } = buildReportData(records, optionMode);
+        const monthTitle = formatMonthTitle(selectedMonthStr);
+
+        const colCount = headers.length;
+        const padX = 36;
+        const headerHeight = 96;
+        const tableHeaderHeight = 42;
+        const rowHeight = 36;
+        const footHeight = foot ? 42 : 0;
+        const bottomPad = 32;
+
+        const colWidths = isOption1
+          ? [220, 170, 230]
+          : [155, 115, 165, 100, 100];
+        const tableWidth = colWidths.reduce((a, b) => a + b, 0);
+        const canvasWidth = tableWidth + padX * 2;
+        const canvasHeight = headerHeight + tableHeaderHeight + (rows.length * rowHeight) + footHeight + bottomPad;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = canvasWidth;
+        canvas.height = canvasHeight;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 22px Inter, Arial, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('Attendance Report', padX, 42);
+
+        ctx.fillStyle = '#475569';
+        ctx.font = '600 13px Inter, Arial, sans-serif';
+        const modeLabel = isOption1 ? 'Option 1 (Date & Times)' : 'Option 2 (Attendance & OT)';
+        ctx.fillText(`Period: ${monthTitle}  •  ${modeLabel}  •  UAE Time`, padX, 68);
+
+        const tableTop = headerHeight;
+
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(padX, tableTop, tableWidth, tableHeaderHeight);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 12px Inter, Arial, sans-serif';
+        let curX = padX;
+        for (let c = 0; c < colCount; c++) {
+          ctx.fillText(headers[c], curX + 12, tableTop + 26);
+          curX += colWidths[c];
+        }
+
+        ctx.font = '500 12px Inter, Arial, sans-serif';
+        for (let r = 0; r < rows.length; r++) {
+          const y = tableTop + tableHeaderHeight + r * rowHeight;
+          ctx.fillStyle = r % 2 === 0 ? '#ffffff' : '#f8fafc';
+          ctx.fillRect(padX, y, tableWidth, rowHeight);
+
+          ctx.strokeStyle = '#e2e8f0';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(padX, y, tableWidth, rowHeight);
+
+          curX = padX;
+          for (let c = 0; c < colCount; c++) {
+            ctx.fillStyle = c === 0 ? '#0f172a' : '#334155';
+            ctx.fillText(String(rows[r][c] || ''), curX + 12, y + 23);
+            curX += colWidths[c];
+          }
+        }
+
+        if (foot) {
+          const fy = tableTop + tableHeaderHeight + rows.length * rowHeight;
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(padX, fy, tableWidth, footHeight);
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.strokeRect(padX, fy, tableWidth, footHeight);
+
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 12px Inter, Arial, sans-serif';
+          curX = padX;
+          for (let c = 0; c < colCount; c++) {
+            ctx.fillText(String(foot[c] || ''), curX + 12, fy + 26);
+            curX += colWidths[c];
+          }
+        }
+
+        const jpegUrl = canvas.toDataURL('image/jpeg', 0.94);
+        const a = document.createElement('a');
+        a.href = jpegUrl;
+        a.download = `Attendance_Report_${selectedMonthStr}_${optionMode}.jpg`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        showToast('JPEG Attendance Report downloaded!');
+      }
+
       function exportMonthlyPdf() {
         const records = getSelectedMonthRecordsAsc();
         if (records.length === 0) {
@@ -2646,39 +2812,29 @@
         try {
           const { jsPDF } = window.jspdf;
           const doc = new jsPDF();
+          const optionMode = getSelectedReportOption();
+          const { headers, rows, foot, isOption1 } = buildReportData(records, optionMode);
           const monthTitle = formatMonthTitle(selectedMonthStr);
+
           doc.setFontSize(18);
-          doc.text('Smart Kitchens FZE - Overtime Report', 14, 20);
+          doc.text('Attendance Report', 14, 20);
           doc.setFontSize(11);
-          doc.text(`Period: ${monthTitle}  |  UAE Time`, 14, 28);
+          const modeLabel = isOption1 ? 'Option 1 (Date & Times)' : 'Option 2 (Attendance & OT)';
+          doc.text(`Period: ${monthTitle}  |  ${modeLabel}  |  UAE Time`, 14, 28);
 
-          const totalMins = records.reduce((sum, r) => sum + (r.otMinutes || 0), 0);
-          const totalDoubleMins = records.reduce((sum, r) => sum + (r.doubleOtMinutes || 0), 0);
-
-          const rows = records.map(r => {
-            const outDateStr = r.outDateStr || getUaeParts(new Date(r.outTimestamp)).dateStr;
-            const outDisplay = outDateStr !== r.dateStr
-              ? `${outDateStr} ${formatUaeTime(r.outTimestamp)}`
-              : formatUaeTime(r.outTimestamp);
-            return [
-              r.dateStr,
-              formatUaeTime(r.inTimestamp),
-              outDisplay,
-              formatHoursMinutes(r.otMinutes || 0),
-              formatHoursMinutes(r.doubleOtMinutes || 0)
-            ];
-          });
-
-          doc.autoTable({
+          const tableConfig = {
             startY: 35,
-            head: [['IN Date', 'IN Time', 'OUT Time', 'Regular OT', '2x Sun OT']],
+            head: [headers],
             body: rows,
-            theme: 'grid',
-            foot: [['MONTHLY TOTAL', '', '', formatHoursMinutes(totalMins), formatHoursMinutes(totalDoubleMins)]]
-          });
+            theme: 'grid'
+          };
+          if (foot) {
+            tableConfig.foot = [foot];
+          }
 
-          doc.save(`SmartKitchens_OT_${selectedMonthStr}.pdf`);
-          showToast('PDF Report downloaded!');
+          doc.autoTable(tableConfig);
+          doc.save(`Attendance_Report_${selectedMonthStr}_${optionMode}.pdf`);
+          showToast('PDF Attendance Report downloaded!');
         } catch (err) {
           showToast('Error generating PDF.');
         }
@@ -2690,23 +2846,43 @@
           showToast('No records to export.');
           return;
         }
-        const totalMins = records.reduce((sum, r) => sum + (r.otMinutes || 0), 0);
-        const totalDoubleMins = records.reduce((sum, r) => sum + (r.doubleOtMinutes || 0), 0);
-        const lines = [['IN Date', 'OUT Date', 'IN Time', 'OUT Time', 'Regular OT', 'Sunday Double OT'].join(',')];
-        for (const r of records) {
-          const outDateStr = r.outDateStr || getUaeParts(new Date(r.outTimestamp)).dateStr;
-          lines.push([
-            r.dateStr,
-            outDateStr,
-            `"${formatUaeTime(r.inTimestamp)}"`,
-            `"${formatUaeTime(r.outTimestamp)}"`,
-            `"${formatHoursMinutes(r.otMinutes || 0)}"`,
-            `"${formatHoursMinutes(r.doubleOtMinutes || 0)}"`
-          ].join(','));
+        const optionMode = getSelectedReportOption();
+        const isOption1 = optionMode === 'opt1';
+        const lines = [];
+
+        if (isOption1) {
+          lines.push(['Date', 'IN Time', 'OUT Time'].join(','));
+          for (const r of records) {
+            const outDateStr = r.outDateStr || getUaeParts(new Date(r.outTimestamp)).dateStr;
+            const outDisplay = outDateStr !== r.dateStr
+              ? `${outDateStr} ${formatUaeTime(r.outTimestamp)}`
+              : formatUaeTime(r.outTimestamp);
+            lines.push([
+              r.dateStr,
+              `"${formatUaeTime(r.inTimestamp)}"`,
+              `"${outDisplay}"`
+            ].join(','));
+          }
+        } else {
+          const totalMins = records.reduce((sum, r) => sum + (r.otMinutes || 0), 0);
+          const totalDoubleMins = records.reduce((sum, r) => sum + (r.doubleOtMinutes || 0), 0);
+          lines.push(['IN Date', 'OUT Date', 'IN Time', 'OUT Time', 'Regular OT', 'Sunday Double OT'].join(','));
+          for (const r of records) {
+            const outDateStr = r.outDateStr || getUaeParts(new Date(r.outTimestamp)).dateStr;
+            lines.push([
+              r.dateStr,
+              outDateStr,
+              `"${formatUaeTime(r.inTimestamp)}"`,
+              `"${formatUaeTime(r.outTimestamp)}"`,
+              `"${formatHoursMinutes(r.otMinutes || 0)}"`,
+              `"${formatHoursMinutes(r.doubleOtMinutes || 0)}"`
+            ].join(','));
+          }
+          lines.push(['MONTHLY TOTAL', '', '', '', `"${formatHoursMinutes(totalMins)}"`, `"${formatHoursMinutes(totalDoubleMins)}"`].join(','));
         }
-        lines.push(['MONTHLY TOTAL', '', '', '', `"${formatHoursMinutes(totalMins)}"`, `"${formatHoursMinutes(totalDoubleMins)}"`].join(','));
-        triggerDownload(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }), `SmartKitchens_OT_${selectedMonthStr}.csv`);
-        showToast('CSV downloaded!');
+
+        triggerDownload(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }), `Attendance_Report_${selectedMonthStr}_${optionMode}.csv`);
+        showToast('CSV Attendance Report downloaded!');
       }
 
       function backupJsonData() {
@@ -2786,6 +2962,7 @@
         document.getElementById('toolsModal').classList.remove('hidden');
       });
       document.getElementById('closeToolsBtn').addEventListener('click', () => document.getElementById('toolsModal').classList.add('hidden'));
+      document.getElementById('exportJpegBtn').addEventListener('click', exportJpegReport);
       document.getElementById('exportPdfBtn').addEventListener('click', exportMonthlyPdf);
       document.getElementById('exportCsvBtn').addEventListener('click', exportMonthlyCsv);
       document.getElementById('backupJsonBtn').addEventListener('click', backupJsonData);
