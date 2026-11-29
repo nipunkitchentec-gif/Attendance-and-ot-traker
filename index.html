@@ -531,16 +531,22 @@
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <div>
           <h3 class="text-lg font-extrabold text-slate-900">Edit Attendance</h3>
-          <p class="text-xs text-slate-500">Update IN / OUT time (UAE Time)</p>
+          <p class="text-xs text-slate-500">Update IN / OUT date &amp; time (UAE Time)</p>
         </div>
         <button id="closeEditModalBtn" type="button" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 font-bold">✕</button>
       </div>
 
       <form id="editRecordForm" class="space-y-3">
         <input type="hidden" id="editRecordId" />
-        <div>
-          <label for="editDateInput" class="block text-xs font-bold text-slate-700 mb-1">Date (YYYY-MM-DD)</label>
-          <input id="editDateInput" type="date" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600" />
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="editDateInput" class="block text-xs font-bold text-slate-700 mb-1">IN Date</label>
+            <input id="editDateInput" type="date" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600" />
+          </div>
+          <div>
+            <label for="editOutDateInput" class="block text-xs font-bold text-slate-700 mb-1">OUT Date</label>
+            <input id="editOutDateInput" type="date" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600" />
+          </div>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
@@ -594,7 +600,7 @@
         <div id="liveClock" class="text-4xl sm:text-5xl font-extrabold tracking-tight mt-1 tabular-nums text-white">
           --:--:--
         </div>
-        <p class="text-[11px] text-slate-400 mt-1.5">Duty: Mon–Sat • 8:00 AM – 6:00 PM (OT after 6:00 PM)</p>
+        <p class="text-[11px] text-slate-400 mt-1.5">Duty: Mon–Sat • 8:00 AM – 6:00 PM (OT after 6:00 PM • Sun Double OT)</p>
       </div>
     </header>
 
@@ -643,6 +649,7 @@
             <div class="text-right">
               <span class="text-xs text-slate-400 block">Live Running OT</span>
               <span id="liveOtDisplay" class="font-bold text-emerald-600 text-base">0h 0m</span>
+              <span id="liveDoubleOtDisplay" class="hidden block text-[11px] font-extrabold text-amber-600">2x Sun: 0h 0m</span>
             </div>
           </div>
 
@@ -697,6 +704,7 @@
           <div class="mt-2">
             <p id="todayOtText" class="text-2xl font-black text-slate-900 tracking-tight">0h 0m</p>
             <p id="todayOtMinsSub" class="text-xs font-medium text-slate-500 mt-0.5">0 total mins</p>
+            <p id="todayDoubleOtSub" class="hidden text-[11px] font-extrabold text-amber-700 mt-1">Sunday Double OT: 0h 0m</p>
           </div>
         </div>
 
@@ -708,6 +716,7 @@
           <div class="mt-2">
             <p id="monthlyOtText" class="text-2xl font-black text-emerald-400 tracking-tight">0h 0m</p>
             <p id="monthlyOtMinsSub" class="text-xs font-medium text-slate-300 mt-0.5">0 total mins</p>
+            <p id="monthlyDoubleOtSub" class="hidden text-[11px] font-extrabold text-amber-300 mt-1">Sunday Double OT: 0h 0m</p>
           </div>
         </div>
       </section>
@@ -1997,8 +2006,19 @@
           monthStr: `${map.year}-${map.month}`,
           weekday: map.weekday,
           isSunday: map.weekday === 'Sun',
+          isSaturday: map.weekday === 'Sat',
           hour, minute: parseInt(map.minute, 10), second: parseInt(map.second, 10)
         };
+      }
+
+      function getMidnightTimestampForDate(dateStr) {
+        return Date.parse(`${dateStr}T00:00:00+04:00`);
+      }
+
+      function getNextDateStr(dateStr) {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        const nextDt = new Date(Date.UTC(y, m - 1, d + 1, 12, 0, 0));
+        return getUaeParts(nextDt).dateStr;
       }
 
       function checkEightAmShiftReminder(uaeNow) {
@@ -2038,17 +2058,59 @@
         return new Intl.DateTimeFormat('en-US', { timeZone: TIMEZONE, month: 'long', year: 'numeric' }).format(new Date(Date.UTC(y, m - 1, 15, 12, 0, 0)));
       }
 
-      function calculateOtMinutes(inTimestamp, outTimestamp) {
-        if (!inTimestamp || !outTimestamp || outTimestamp <= inTimestamp) return 0;
+      // Calculates regular OT (after 6:00 PM on shift start day up to midnight)
+      // and Sunday Double OT (any minutes falling on Sunday / after Saturday 00:00).
+      function calculateOtBreakdown(inTimestamp, outTimestamp) {
+        if (!inTimestamp || !outTimestamp || outTimestamp <= inTimestamp) {
+          return { regularOtMinutes: 0, doubleOtMinutes: 0, totalOtMinutes: 0 };
+        }
+
         const inParts = getUaeParts(new Date(inTimestamp));
-        if (inParts.isSunday) return 0;
+        const nextDayStr = getNextDateStr(inParts.dateStr);
+        const nextMidnightTs = getMidnightTimestampForDate(nextDayStr);
 
-        const sixPmIso = `${inParts.dateStr}T${String(OT_START_HOUR).padStart(2, '0')}:${String(OT_START_MINUTE).padStart(2, '0')}:00+04:00`;
-        const sixPmTimestamp = new Date(sixPmIso).getTime();
-        const effectiveOtStart = Math.max(inTimestamp, sixPmTimestamp);
+        // Portion before next midnight (same shift day)
+        const sameDayEndTs = Math.min(outTimestamp, nextMidnightTs);
+        let regularOtMinutes = 0;
+        let sameDaySundayDoubleOt = 0;
 
-        if (outTimestamp <= effectiveOtStart) return 0;
-        return Math.floor((outTimestamp - effectiveOtStart) / 60000);
+        if (sameDayEndTs > inTimestamp) {
+          if (inParts.isSunday) {
+            sameDaySundayDoubleOt = Math.floor((sameDayEndTs - inTimestamp) / 60000);
+          } else {
+            const sixPmIso = `${inParts.dateStr}T${String(OT_START_HOUR).padStart(2, '0')}:${String(OT_START_MINUTE).padStart(2, '0')}:00+04:00`;
+            const sixPmTimestamp = Date.parse(sixPmIso);
+            const effectiveOtStart = Math.max(inTimestamp, sixPmTimestamp);
+            if (sameDayEndTs > effectiveOtStart) {
+              regularOtMinutes = Math.floor((sameDayEndTs - effectiveOtStart) / 60000);
+            }
+          }
+        }
+
+        // Portion after midnight (next calendar day)
+        let nextDayRegularOt = 0;
+        let nextDayDoubleOt = 0;
+
+        if (outTimestamp > nextMidnightTs) {
+          const nextDayParts = getUaeParts(new Date(nextMidnightTs + 1000));
+          const nextDayMins = Math.floor((outTimestamp - nextMidnightTs) / 60000);
+          if (nextDayParts.isSunday) {
+            // Saturday -> Sunday after 00:00 counts as Sunday Double OT
+            nextDayDoubleOt = nextDayMins;
+          } else {
+            // Normal weekday crossing midnight (e.g. Mon -> Tue after 00:00)
+            nextDayRegularOt = nextDayMins;
+          }
+        }
+
+        const totalRegular = regularOtMinutes + nextDayRegularOt;
+        const totalDouble = sameDaySundayDoubleOt + nextDayDoubleOt;
+
+        return {
+          regularOtMinutes: totalRegular,
+          doubleOtMinutes: totalDouble,
+          totalOtMinutes: totalRegular + totalDouble
+        };
       }
 
       function formatHoursMinutes(totalMinutes) {
@@ -2062,7 +2124,16 @@
           if (raw) {
             const parsed = JSON.parse(raw);
             if (parsed && Array.isArray(parsed.records)) {
-              appState.records = parsed.records;
+              appState.records = parsed.records.map(rec => {
+                const breakdown = calculateOtBreakdown(rec.inTimestamp, rec.outTimestamp);
+                const outParts = getUaeParts(new Date(rec.outTimestamp));
+                return {
+                  ...rec,
+                  outDateStr: rec.outDateStr || outParts.dateStr,
+                  otMinutes: typeof rec.otMinutes === 'number' ? rec.otMinutes : breakdown.regularOtMinutes,
+                  doubleOtMinutes: typeof rec.doubleOtMinutes === 'number' ? rec.doubleOtMinutes : breakdown.doubleOtMinutes
+                };
+              });
               appState.activeSession = parsed.activeSession || null;
             }
           }
@@ -2091,11 +2162,6 @@
         lastTapTimestamp = now;
 
         const uaeNow = getUaeParts(new Date(now));
-        if (uaeNow.isSunday) {
-          showToast('Today is Sunday (WEEKLY OFF).');
-          return;
-        }
-
         lastActionBackup = JSON.parse(JSON.stringify(appState));
 
         if (!appState.activeSession) {
@@ -2106,14 +2172,27 @@
         } else {
           const inTs = appState.activeSession.inTimestamp;
           const dateStr = appState.activeSession.dateStr;
-          const otMinutes = calculateOtMinutes(inTs, now);
+          const outDateStr = uaeNow.dateStr;
+          const breakdown = calculateOtBreakdown(inTs, now);
 
-          appState.records.unshift({ id: `${dateStr}_${inTs}`, dateStr, inTimestamp: inTs, outTimestamp: now, otMinutes });
+          appState.records.unshift({
+            id: `${dateStr}_${inTs}`,
+            dateStr,
+            outDateStr,
+            inTimestamp: inTs,
+            outTimestamp: now,
+            otMinutes: breakdown.regularOtMinutes,
+            doubleOtMinutes: breakdown.doubleOtMinutes
+          });
           appState.activeSession = null;
           selectedMonthStr = dateStr.slice(0, 7);
           saveData();
-          triggerUndoBanner(`Clocked OUT (${formatHoursMinutes(otMinutes)} OT)`);
-          showToast(`OUT recorded • OT: ${formatHoursMinutes(otMinutes)}`);
+
+          const extraMsg = breakdown.doubleOtMinutes > 0
+            ? ` • 2x Sun OT: ${formatHoursMinutes(breakdown.doubleOtMinutes)}`
+            : ` • OT: ${formatHoursMinutes(breakdown.regularOtMinutes)}`;
+          triggerUndoBanner(`Clocked OUT on ${formatShortDate(outDateStr)} at ${formatUaeTime(now)}`);
+          showToast(`OUT recorded (${formatUaeTime(now)})${extraMsg}`);
         }
         renderUI();
       }
@@ -2150,6 +2229,7 @@
 
         checkEightAmShiftReminder(uaeNow);
 
+        // Show WEEKLY OFF banner only on Sunday when not currently on a shift
         if (uaeNow.isSunday && !appState.activeSession) {
           document.getElementById('weeklyOffView').classList.remove('hidden');
           document.getElementById('workDayView').classList.add('hidden');
@@ -2159,8 +2239,16 @@
         }
 
         if (appState.activeSession) {
-          document.getElementById('liveOtDisplay').textContent = formatHoursMinutes(calculateOtMinutes(appState.activeSession.inTimestamp, now.getTime()));
-          if (appState.activeSession.dateStr === uaeNow.dateStr) {
+          const liveBreakdown = calculateOtBreakdown(appState.activeSession.inTimestamp, now.getTime());
+          document.getElementById('liveOtDisplay').textContent = formatHoursMinutes(liveBreakdown.regularOtMinutes);
+          const doubleEl = document.getElementById('liveDoubleOtDisplay');
+          if (liveBreakdown.doubleOtMinutes > 0 || uaeNow.isSunday) {
+            doubleEl.classList.remove('hidden');
+            doubleEl.textContent = `2x Sun OT: ${formatHoursMinutes(liveBreakdown.doubleOtMinutes)}`;
+          } else {
+            doubleEl.classList.add('hidden');
+          }
+          if (appState.activeSession.dateStr === uaeNow.dateStr || uaeNow.isSunday) {
             updateSummaryCards(uaeNow);
           }
         }
@@ -2168,19 +2256,58 @@
 
       function updateSummaryCards(uaeNow) {
         const nowTs = Date.now();
-        let todayMins = appState.records.filter(r => r.dateStr === uaeNow.dateStr).reduce((sum, r) => sum + (r.otMinutes || 0), 0);
-        if (appState.activeSession && appState.activeSession.dateStr === uaeNow.dateStr) {
-          todayMins += calculateOtMinutes(appState.activeSession.inTimestamp, nowTs);
+        let todayMins = 0;
+        let todayDoubleMins = 0;
+
+        for (const r of appState.records) {
+          const outDate = r.outDateStr || getUaeParts(new Date(r.outTimestamp)).dateStr;
+          if (r.dateStr === uaeNow.dateStr || outDate === uaeNow.dateStr) {
+            todayMins += (r.otMinutes || 0);
+            todayDoubleMins += (r.doubleOtMinutes || 0);
+          }
         }
+
+        if (appState.activeSession) {
+          const liveB = calculateOtBreakdown(appState.activeSession.inTimestamp, nowTs);
+          if (appState.activeSession.dateStr === uaeNow.dateStr || uaeNow.isSunday) {
+            todayMins += liveB.regularOtMinutes;
+            todayDoubleMins += liveB.doubleOtMinutes;
+          }
+        }
+
         document.getElementById('todayOtText').textContent = formatHoursMinutes(todayMins);
         document.getElementById('todayOtMinsSub').textContent = `${todayMins} total mins`;
-
-        let monthMins = appState.records.filter(r => r.dateStr.startsWith(selectedMonthStr)).reduce((sum, r) => sum + (r.otMinutes || 0), 0);
-        if (appState.activeSession && appState.activeSession.dateStr.startsWith(selectedMonthStr)) {
-          monthMins += calculateOtMinutes(appState.activeSession.inTimestamp, nowTs);
+        const todayDoubleEl = document.getElementById('todayDoubleOtSub');
+        if (todayDoubleMins > 0) {
+          todayDoubleEl.classList.remove('hidden');
+          todayDoubleEl.textContent = `Sunday Double OT: ${formatHoursMinutes(todayDoubleMins)}`;
+        } else {
+          todayDoubleEl.classList.add('hidden');
         }
+
+        let monthMins = 0;
+        let monthDoubleMins = 0;
+        for (const r of appState.records) {
+          if (r.dateStr.startsWith(selectedMonthStr)) {
+            monthMins += (r.otMinutes || 0);
+            monthDoubleMins += (r.doubleOtMinutes || 0);
+          }
+        }
+        if (appState.activeSession && appState.activeSession.dateStr.startsWith(selectedMonthStr)) {
+          const liveB = calculateOtBreakdown(appState.activeSession.inTimestamp, nowTs);
+          monthMins += liveB.regularOtMinutes;
+          monthDoubleMins += liveB.doubleOtMinutes;
+        }
+
         document.getElementById('monthlyOtText').textContent = formatHoursMinutes(monthMins);
         document.getElementById('monthlyOtMinsSub').textContent = `${monthMins} total mins`;
+        const monthDoubleEl = document.getElementById('monthlyDoubleOtSub');
+        if (monthDoubleMins > 0) {
+          monthDoubleEl.classList.remove('hidden');
+          monthDoubleEl.textContent = `Sunday Double OT: ${formatHoursMinutes(monthDoubleMins)}`;
+        } else {
+          monthDoubleEl.classList.add('hidden');
+        }
       }
 
       function renderUI() {
@@ -2201,13 +2328,13 @@
           punchBtnSub.textContent = 'Tap to finish duty & calculate OT';
           statusBadge.className = 'inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold mb-4';
           statusDot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-ping';
-          statusText.textContent = 'Currently Working';
+          statusText.textContent = uaeNow.isSunday ? 'Working on Sunday (2x OT)' : 'Currently Working';
           activeSessionBar.classList.remove('hidden');
           document.getElementById('currentInDisplay').textContent = formatUaeTime(appState.activeSession.inTimestamp);
         } else {
           punchBtn.className = 'w-full h-32 rounded-3xl bg-emerald-600 text-white shadow-lg flex flex-col items-center justify-center cursor-pointer';
           punchBtnLabel.textContent = 'IN';
-          punchBtnSub.textContent = 'Tap to record arrival time';
+          punchBtnSub.textContent = uaeNow.isSunday ? 'Tap to start Sunday duty (2x OT)' : 'Tap to record arrival time';
           statusBadge.className = 'inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-100 text-slate-600 text-xs font-semibold mb-4';
           statusDot.className = 'w-2 h-2 rounded-full bg-slate-400';
           statusText.textContent = 'Off Duty • Ready';
@@ -2228,25 +2355,37 @@
         if (monthRecords.length === 0) {
           recordsList.innerHTML = `<div class="text-center py-8"><p class="text-sm font-semibold text-slate-500">No records for this month</p></div>`;
         } else {
-          recordsList.innerHTML = monthRecords.map(rec => `
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-100">
-              <div class="flex items-center justify-between gap-2">
-                <div>
-                  <p class="text-sm font-bold text-slate-800">${formatShortDate(rec.dateStr)}</p>
-                  <p class="text-xs text-slate-500 mt-0.5">
-                    IN: <span class="font-semibold text-slate-700">${formatUaeTime(rec.inTimestamp)}</span>
-                    <span class="mx-1 text-slate-300">•</span>
-                    OUT: <span class="font-semibold text-slate-700">${formatUaeTime(rec.outTimestamp)}</span>
-                  </p>
+          recordsList.innerHTML = monthRecords.map(rec => {
+            const outDateStr = rec.outDateStr || getUaeParts(new Date(rec.outTimestamp)).dateStr;
+            const crossedDay = outDateStr !== rec.dateStr;
+            const doubleMins = rec.doubleOtMinutes || 0;
+            const outLabel = crossedDay
+              ? `${formatShortDate(outDateStr)} ${formatUaeTime(rec.outTimestamp)}`
+              : formatUaeTime(rec.outTimestamp);
+
+            return `
+              <div class="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <p class="text-sm font-bold text-slate-800">${formatShortDate(rec.dateStr)}</p>
+                    <p class="text-xs text-slate-500 mt-0.5">
+                      IN: <span class="font-semibold text-slate-700">${formatUaeTime(rec.inTimestamp)}</span>
+                      <span class="mx-1 text-slate-300">•</span>
+                      OUT: <span class="font-semibold ${crossedDay ? 'text-blue-700' : 'text-slate-700'}">${outLabel}</span>
+                    </p>
+                  </div>
+                  <div class="text-right space-y-1">
+                    <span class="inline-block px-2.5 py-1 rounded-xl text-xs font-extrabold bg-emerald-100 text-emerald-800">+${formatHoursMinutes(rec.otMinutes || 0)}</span>
+                    ${doubleMins > 0 ? `<span class="block px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-amber-100 text-amber-900">2x Sun: +${formatHoursMinutes(doubleMins)}</span>` : ''}
+                  </div>
                 </div>
-                <span class="px-2.5 py-1 rounded-xl text-xs font-extrabold bg-emerald-100 text-emerald-800">+${formatHoursMinutes(rec.otMinutes)}</span>
+                <div class="flex justify-end gap-2 mt-3 pt-2 border-t border-slate-200">
+                  <button type="button" data-record-action="edit" data-record-id="${rec.id}" class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold">Edit</button>
+                  <button type="button" data-record-action="delete" data-record-id="${rec.id}" class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold">Delete</button>
+                </div>
               </div>
-              <div class="flex justify-end gap-2 mt-3 pt-2 border-t border-slate-200">
-                <button type="button" data-record-action="edit" data-record-id="${rec.id}" class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold">Edit</button>
-                <button type="button" data-record-action="delete" data-record-id="${rec.id}" class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold">Delete</button>
-              </div>
-            </div>
-          `).join('');
+            `;
+          }).join('');
         }
 
         renderDeveloperContact();
@@ -2284,8 +2423,10 @@
       }
 
       function openEditRecordModal(record) {
+        const outDateStr = record.outDateStr || getUaeParts(new Date(record.outTimestamp)).dateStr;
         document.getElementById('editRecordId').value = String(record.id);
         document.getElementById('editDateInput').value = record.dateStr;
+        document.getElementById('editOutDateInput').value = outDateStr;
         document.getElementById('editInInput').value = formatUaeTime24(record.inTimestamp);
         document.getElementById('editOutInput').value = formatUaeTime24(record.outTimestamp);
         document.getElementById('editModalError').textContent = '';
@@ -2327,6 +2468,7 @@
         event.preventDefault();
         const recordId = document.getElementById('editRecordId').value;
         const newDate = document.getElementById('editDateInput').value;
+        const newOutDate = document.getElementById('editOutDateInput').value || newDate;
         const newInTime = document.getElementById('editInInput').value;
         const newOutTime = document.getElementById('editOutInput').value;
         const errEl = document.getElementById('editModalError');
@@ -2338,10 +2480,10 @@
         }
 
         const inTimestamp = Date.parse(`${newDate}T${newInTime}:00+04:00`);
-        const outTimestamp = Date.parse(`${newDate}T${newOutTime}:00+04:00`);
+        const outTimestamp = Date.parse(`${newOutDate}T${newOutTime}:00+04:00`);
 
         if (!Number.isFinite(inTimestamp) || !Number.isFinite(outTimestamp) || outTimestamp <= inTimestamp) {
-          errEl.textContent = 'OUT time must be later than IN time.';
+          errEl.textContent = 'OUT date/time must be later than IN date/time.';
           return;
         }
 
@@ -2351,10 +2493,13 @@
           return;
         }
 
+        const breakdown = calculateOtBreakdown(inTimestamp, outTimestamp);
         record.dateStr = newDate;
+        record.outDateStr = newOutDate;
         record.inTimestamp = inTimestamp;
         record.outTimestamp = outTimestamp;
-        record.otMinutes = calculateOtMinutes(inTimestamp, outTimestamp);
+        record.otMinutes = breakdown.regularOtMinutes;
+        record.doubleOtMinutes = breakdown.doubleOtMinutes;
         record.id = newId;
 
         selectedMonthStr = newDate.slice(0, 7);
@@ -2390,14 +2535,28 @@
           doc.text(`Period: ${monthTitle}  |  UAE Time`, 14, 28);
 
           const totalMins = records.reduce((sum, r) => sum + (r.otMinutes || 0), 0);
-          const rows = records.map(r => [r.dateStr, formatUaeTime(r.inTimestamp), formatUaeTime(r.outTimestamp), formatHoursMinutes(r.otMinutes), `${r.otMinutes} mins`]);
+          const totalDoubleMins = records.reduce((sum, r) => sum + (r.doubleOtMinutes || 0), 0);
+
+          const rows = records.map(r => {
+            const outDateStr = r.outDateStr || getUaeParts(new Date(r.outTimestamp)).dateStr;
+            const outDisplay = outDateStr !== r.dateStr
+              ? `${outDateStr} ${formatUaeTime(r.outTimestamp)}`
+              : formatUaeTime(r.outTimestamp);
+            return [
+              r.dateStr,
+              formatUaeTime(r.inTimestamp),
+              outDisplay,
+              formatHoursMinutes(r.otMinutes || 0),
+              formatHoursMinutes(r.doubleOtMinutes || 0)
+            ];
+          });
 
           doc.autoTable({
             startY: 35,
-            head: [['Date', 'IN Time', 'OUT Time', 'Daily OT', 'OT Minutes']],
+            head: [['IN Date', 'IN Time', 'OUT Time', 'Regular OT', '2x Sun OT']],
             body: rows,
             theme: 'grid',
-            foot: [['MONTHLY OT TOTAL', '', '', formatHoursMinutes(totalMins), `${totalMins} mins`]]
+            foot: [['MONTHLY TOTAL', '', '', formatHoursMinutes(totalMins), formatHoursMinutes(totalDoubleMins)]]
           });
 
           doc.save(`SmartKitchens_OT_${selectedMonthStr}.pdf`);
@@ -2414,11 +2573,20 @@
           return;
         }
         const totalMins = records.reduce((sum, r) => sum + (r.otMinutes || 0), 0);
-        const lines = [['Date', 'IN Time', 'OUT Time', 'Daily OT', 'Total Mins'].join(',')];
+        const totalDoubleMins = records.reduce((sum, r) => sum + (r.doubleOtMinutes || 0), 0);
+        const lines = [['IN Date', 'OUT Date', 'IN Time', 'OUT Time', 'Regular OT', 'Sunday Double OT'].join(',')];
         for (const r of records) {
-          lines.push([r.dateStr, `"${formatUaeTime(r.inTimestamp)}"`, `"${formatUaeTime(r.outTimestamp)}"`, `"${formatHoursMinutes(r.otMinutes)}"`, r.otMinutes].join(','));
+          const outDateStr = r.outDateStr || getUaeParts(new Date(r.outTimestamp)).dateStr;
+          lines.push([
+            r.dateStr,
+            outDateStr,
+            `"${formatUaeTime(r.inTimestamp)}"`,
+            `"${formatUaeTime(r.outTimestamp)}"`,
+            `"${formatHoursMinutes(r.otMinutes || 0)}"`,
+            `"${formatHoursMinutes(r.doubleOtMinutes || 0)}"`
+          ].join(','));
         }
-        lines.push(['MONTHLY TOTAL', '', '', `"${formatHoursMinutes(totalMins)}"`, totalMins].join(','));
+        lines.push(['MONTHLY TOTAL', '', '', '', `"${formatHoursMinutes(totalMins)}"`, `"${formatHoursMinutes(totalDoubleMins)}"`].join(','));
         triggerDownload(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }), `SmartKitchens_OT_${selectedMonthStr}.csv`);
         showToast('CSV downloaded!');
       }
